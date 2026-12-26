@@ -311,6 +311,25 @@ class TestDecompilerTypes(unittest.TestCase):
         assert returnty is not None and not isinstance(returnty, SimTypeArray), get_wide.prototype
         assert returnty.with_arch(proj.arch).size == 64, get_wide.prototype
 
+    def test_call_result_sharing_a_stack_slot_type_is_scalar(self):
+        # task_spawn passes &pid to nxtask_spawn_exec, then returns either pid or the call result in r0.
+        # Decompile the callee first so the out parameter determines the stack slot's type.
+        bin_path = os.path.join(test_location, "armel", "nuttx_cortexm_stripped")
+        proj = angr.Project(bin_path, auto_load_libs=False)
+        cfg = proj.analyses.CFGFast(normalize=True, data_references=True)
+        proj.analyses.CompleteCallingConventions(recover_variables=True, cfg=cfg.model)
+        caller = proj.kb.functions[0x8002309]
+        for func in (proj.kb.functions[0x8002295], caller):
+            dec = proj.analyses.Decompiler(func, cfg=cfg.model)
+            assert dec.codegen is not None and dec.codegen.text is not None
+        print_decompilation_result(dec)
+
+        assert re.search(r"\bint \w+;\s+// r0\b", dec.codegen.text), dec.codegen.text
+        assert re.search(r"\bint \w+\[2\];\s+// \[bp-0xc\]", dec.codegen.text), dec.codegen.text
+        assert caller.prototype is not None
+        returnty = caller.prototype.returnty
+        assert isinstance(returnty, SimTypeInt) and returnty.with_arch(proj.arch).size == 32, caller.prototype
+
     def test_register_read_from_stack_array_is_scalar(self):
         # Decompiling the callee first types the stack slots passed to it as int[2]. The caller loads just one
         # element into r14d at 0x40a3a0 and stores it in another slot at 0x40a4e4.
