@@ -230,7 +230,8 @@ class DuplicationReverter(StructuringOptimizationPass):
                     all_preds.add(orig_pred)
 
         for orig_pred in all_preds:
-            last_stmt = orig_pred.statements[-1]
+            # a predecessor may have no statements, e.g., it failed to decode or all its statements were removed
+            last_stmt = orig_pred.statements[-1] if orig_pred.statements else None
             if isinstance(last_stmt, (Jump, ConditionalJump)):
                 target_addrs = []
                 if isinstance(last_stmt, Jump):
@@ -863,7 +864,8 @@ class DuplicationReverter(StructuringOptimizationPass):
         # we consider it a modified version of case2
         if graph:
             for pred in graph.predecessors(block):
-                last_stmt = pred.statements[-1]
+                # predecessors and successors come from the function graph and may have no statements
+                last_stmt = pred.statements[-1] if pred.statements else None
                 if isinstance(last_stmt, ConditionalJump):
                     gotos = self._goto_manager.gotos_in_block(pred)
                     # TODO: this is only valid for duplication reverter, but it should be better
@@ -875,7 +877,7 @@ class DuplicationReverter(StructuringOptimizationPass):
                             return True
 
             for succ in graph.successors(block):
-                last_stmt = succ.statements[-1]
+                last_stmt = succ.statements[-1] if succ.statements else None
                 if isinstance(last_stmt, ConditionalJump):
                     gotos = self._goto_manager.gotos_in_block(succ)
                     # TODO: this is only valid for duplication reverter, but it should be better
