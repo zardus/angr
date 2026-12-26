@@ -12,9 +12,13 @@ import networkx
 
 import angr
 from angr.ailment import Block
-from angr.ailment.expression import Const
-from angr.ailment.statement import ConditionalJump, Jump, Label, Return
+from angr.ailment.expression import Const, Register
+from angr.ailment.statement import Assignment, ConditionalJump, Jump, Label, Return
 from angr.analyses.decompiler.decompiler import Decompiler
+from angr.analyses.decompiler.optimization_passes.duplication_reverter.ail_merge_graph import (
+    AILBlockSplit,
+    AILMergeGraph,
+)
 from angr.analyses.decompiler.optimization_passes.duplication_reverter.duplication_reverter import DuplicationReverter
 from angr.analyses.decompiler.optimization_passes.duplication_reverter.utils import find_block_in_successors_by_addr
 from tests.common import bin_location, load_project_with_scoped_cfg
@@ -181,6 +185,41 @@ class TestDuplicationReverter(TestCase):
         graph = networkx.DiGraph()
         graph.add_edge(end, Block(0x3000, 0, statements=[]))
         assert not DuplicationReverter._block_has_goto_edge(cast(DuplicationReverter, _NoGotos()), end, [], graph=graph)
+
+    def test_a_split_block_is_entered_at_its_first_split(self):
+        def assign(reg_offset, value, addr):
+            return Assignment(0, Register(0, reg_offset, 32), Const(0, value, 32), ins_addr=addr)
+
+        # the merge base's block matches the middle statement of the other base's block, so the other block becomes
+        # an up split, the match it now shares with the merge base, and a down split; the shared match is mapped first
+        base = Block(0x2000, 2, statements=[assign(20, 2, 0x2000)])
+        base_split = AILBlockSplit.from_block_lcs(base, 0, 1)
+        other = Block(0x1000, 6, statements=[assign(16, 1, 0x1000), assign(20, 2, 0x1002), assign(24, 3, 0x1004)])
+        other_split = AILBlockSplit.from_block_lcs(other, 1, 1)
+        assert base_split.match_split is not None
+        assert other_split.up_split is not None and other_split.down_split is not None
+        merge = AILMergeGraph()
+        merge.merge_blocks_to_originals[base_split.match_split] = {base_split, other_split}
+        merge.merge_blocks_to_originals[other_split.up_split] = {other_split}
+        merge.merge_blocks_to_originals[other_split.down_split] = {other_split}
+        # entering at the shared match would skip the up split's statement
+        assert merge.find_entry_by_original(other) is other_split.up_split
+
+        # with nothing above the match, the block begins at the shared match, even when its down split is mapped first
+        top = Block(0x3000, 4, statements=[assign(20, 2, 0x3000), assign(24, 3, 0x3002)])
+        top_split = AILBlockSplit.from_block_lcs(top, 0, 1)
+        assert top_split.down_split is not None
+        merge = AILMergeGraph()
+        merge.merge_blocks_to_originals[top_split.down_split] = {top_split}
+        merge.merge_blocks_to_originals[base_split.match_split] = {base_split, top_split}
+        assert merge.find_entry_by_original(top) is base_split.match_split
+
+        # a block merged whole begins at its merge block, and a block that was not merged has no entry
+        whole_base = Block(0x4000, 2, statements=[assign(28, 4, 0x4000)])
+        whole_other = Block(0x5000, 2, statements=[assign(28, 4, 0x5000)])
+        merge.merge_blocks_to_originals[whole_base] = {whole_base, whole_other}
+        assert merge.find_entry_by_original(whole_other) is whole_base
+        assert merge.find_entry_by_original(Block(0x6000, 0, statements=[])) is None
 
 
 if __name__ == "__main__":

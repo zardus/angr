@@ -311,19 +311,9 @@ class DuplicationReverter(StructuringOptimizationPass):
                     self.write_graph = self.read_graph.copy()
                     return False
 
-                orig_pred_succ = orig_pred_succs[0]
-                new_succ = None
-                for merge, originals in ail_merge_graph.merge_blocks_to_originals.items():
-                    found = False
-                    for og in originals:
-                        if (og == orig_pred_succ) or (isinstance(og, AILBlockSplit) and og.original == orig_pred_succ):
-                            new_succ = merge
-                            found = True
-                            break
-
-                    if found:
-                        break
-
+                # enter the successor at the first of its splits, or the statements of its up split are skipped on
+                # this path
+                new_succ = ail_merge_graph.find_entry_by_original(orig_pred_succs[0])
                 if new_succ is None:
                     _l.debug("Unable to find the successor for block with no jump or condition!")
                     self.write_graph = self.read_graph.copy()
